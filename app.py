@@ -117,9 +117,9 @@ def pick_job(key):
 st.set_page_config(page_title="Job Search Assistant", layout="wide")
 st.title("Job Search Assistant")
 state = st.session_state
-tabs = st.tabs(["Resume", "Find Jobs", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
+tabs = st.tabs(["Resume", "Jobs (Auto & Manual)", "Tailor", "Referrals", "Tracker", "Help"])
 
-# TAB 0: RESUME ANALYSIS
+# TAB 0: ORIGINAL DETAILED RESUME ANALYSIS + STRUCTURED ROLE EXTRACTION
 with tabs[0]:
     upload = st.file_uploader("Upload resume", type=["pdf", "docx", "txt"])
     if upload and st.button("Analyze"):
@@ -127,106 +127,100 @@ with tabs[0]:
         if not state.resume.strip():
             st.error("No text found. Scanned PDFs are not supported.")
         else:
-            parsed = ask_json(
-                "Analyze this resume and return a JSON object with these exact keys:\n"
-                "- 'summary': Markdown summary of skills, years of experience, industries, and key achievements.\n"
+            # 1. Exact original detailed summary
+            state.profile = ask(
+                "Summarize this resume: skills, years of experience, industries, "
+                "key achievements and suitable job titles.\n\n" + state.resume
+            )
+            # 2. Structured extraction for automated job search
+            state.profile_data = ask_json(
+                "Extract search parameters from this resume as a JSON object with keys:\n"
                 "- 'top_skills': list of 6 core technical/functional skills.\n"
                 "- 'direct_roles': list of 4 job titles matching their exact role and current industry.\n"
                 "- 'cross_industry_roles': list of 4 job titles in DIFFERENT industries where their skills transfer strongly.\n"
                 "- 'target_industries': list of 4 alternative industries that hire for these skills.\n\n"
                 f"RESUME:\n{state.resume}"
             )
-            state.profile_data = parsed
-            state.profile = parsed.get("summary", "")
+    if state.get("profile"):
+        st.markdown(state.profile)
 
-    if state.get("profile_data"):
-        data = state.profile_data
-        st.markdown(data.get("summary", ""))
-        col1, col2 = st.columns(2)
-        with col1:
-            st.subheader("Relevant Domain Roles")
-            st.write(", ".join(data.get("direct_roles", [])))
-        with col2:
-            st.subheader("Skill-Specific Cross-Industry Roles")
-            st.write(", ".join(data.get("cross_industry_roles", [])))
-            st.caption("Target industries: " + ", ".join(data.get("target_industries", [])))
-
-# TAB 1: SEARCH JOBS (Role-Based OR Skill-Specific Cross-Industry)
+# TAB 1: JOBS (AUTOMATED RECOMMENDED SEARCH + MANUAL ENTRY & SCORING)
 with tabs[1]:
-    st.subheader("Search Open Jobs")
-    if not state.get("profile_data"):
-        st.info("Analyze your resume in the first tab to auto-fill roles and skills, or enter custom values below.")
-
-    search_mode = st.radio(
-        "Choose Search Mode",
+    mode = st.radio(
+        "How would you like to add jobs?",
         [
-            "Relevant Role Search (Same domain & core job titles)",
-            "Skill-Specific Cross-Industry Search (Transferable skills in different industries)",
+            "Automated Search: Relevant Domain Roles",
+            "Automated Search: Skill-Specific Roles (Different Industries)",
+            "Manual Entry: Paste Job Description",
         ],
         horizontal=True,
     )
 
     pdata = state.get("profile_data", {})
-    col1, col2 = st.columns([2, 1])
 
-    with col1:
-        if search_mode.startswith("Relevant Role"):
-            default_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
-            selected_roles = st.multiselect("Select Target Roles", default_roles, default=default_roles[:3])
-            custom_role = st.text_input("Or add a custom role", placeholder="e.g., Associate Director Data Science")
-            queries = selected_roles + ([custom_role.strip()] if custom_role.strip() else [])
-        else:
-            default_cross = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
-            default_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
-            default_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
+    # OPTION 1 & 2: AUTOMATED JOB SEARCH
+    if mode.startswith("Automated Search"):
+        if not pdata:
+            st.info("Analyze your resume in the Resume tab first to auto-populate your recommended roles and skills.")
 
-            picked_roles = st.multiselect("Cross-Industry Roles", default_cross, default=default_cross[:2])
-            picked_skills = st.multiselect("Core Skills to Include", default_skills, default=default_skills[:3])
-            picked_industry = st.selectbox(
-                "Target Industry",
-                ["Any Industry"] + default_ind + ["BFSI", "Retail", "SaaS", "Consulting"]
-            )
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            if "Relevant Domain Roles" in mode:
+                default_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
+                selected_roles = st.multiselect("Recommended Domain Roles", default_roles, default=default_roles[:3])
+                custom_role = st.text_input("Optional: Add another role title", placeholder="e.g., Associate Director Data Science")
+                queries = selected_roles + ([custom_role.strip()] if custom_role.strip() else [])
+            else:
+                default_cross = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
+                default_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
+                default_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
 
-            skill_str = " ".join(picked_skills[:2])
-            ind_str = "" if picked_industry == "Any Industry" else picked_industry
-            queries = [f"{r} {skill_str} {ind_str}".strip() for r in picked_roles]
+                picked_roles = st.multiselect("Recommended Cross-Industry Roles", default_cross, default=default_cross[:2])
+                picked_skills = st.multiselect("Core Skills to Match", default_skills, default=default_skills[:3])
+                picked_industry = st.selectbox(
+                    "Target Industry",
+                    ["Any Industry"] + default_ind + ["BFSI", "Retail", "SaaS", "Consulting"]
+                )
+                skill_str = " ".join(picked_skills[:2])
+                ind_str = "" if picked_industry == "Any Industry" else picked_industry
+                queries = [f"{r} {skill_str} {ind_str}".strip() for r in picked_roles]
 
-    with col2:
-        location = st.text_input("Location", value="Pune OR Bangalore OR Remote")
-        if queries:
-            st.caption("Search queries to run:")
-            for q in queries:
-                st.code(q, language=None)
+        with col2:
+            location = st.text_input("Location", value="Pune OR Bangalore OR Remote")
+            if queries:
+                st.caption("Queries to run:")
+                for q in queries:
+                    st.code(q, language=None)
 
-    if st.button("Search Jobs", type="primary"):
-        if not queries:
-            st.warning("Please select or enter at least one role or skill query.")
-        else:
-            with st.spinner("Searching job boards..."):
-                state.search_results = search_live_jobs(queries, location=location)
+        if st.button("Search & Recommend Jobs", type="primary"):
+            if not queries:
+                st.warning("Select or enter at least one role.")
+            else:
+                with st.spinner("Searching job boards..."):
+                    state.search_results = search_live_jobs(queries, location=location)
 
-    if state.get("search_results"):
-        st.success(f"Found {len(state.search_results)} job listings")
-        for idx, item in enumerate(state.search_results):
-            with st.container(border=True):
-                c1, c2 = st.columns([4, 1])
-                with c1:
-                    st.markdown(f"**[{item['Title / Listing']}]({item['Link']})**")
-                    st.caption(f"Matched query: `{item['Query']}`")
-                    st.write(item["Snippet"])
-                with c2:
-                    if st.button("Save & Score", key=f"save_job_{idx}"):
-                        if not state.get("resume"):
-                            st.warning("Analyze your resume first.")
-                        else:
-                            with st.spinner("Scoring fit..."):
-                                res = ask_json(
-                                    "Extract job title and company from this listing, and score how well the resume fits from 0 to 100. "
-                                    "Return JSON with keys: title, company, score, reason.\n"
-                                    f"RESUME:\n{state.resume}\nLISTING:\n{item['Title / Listing']}\n{item['Snippet']}"
-                                )
-                                title_val = res.get("title", item["Title / Listing"][:60])
-                                comp_val = res.get("company", "Unknown")
-                                desc_val = f"{item['Title / Listing']}\n\n{item['Snippet']}"
-                                score_val = res.get("score", 0)
-                                reason_val = str(res.get("reason", ""))
+        if state.get("search_results"):
+            st.success(f"Found {len(state.search_results)} matching listings")
+            for idx, item in enumerate(state.search_results):
+                with st.container(border=True):
+                    c1, c2 = st.columns([4, 1])
+                    with c1:
+                        st.markdown(f"**[{item['Title / Listing']}]({item['Link']})**")
+                        st.caption(f"Matched query: `{item['Query']}`")
+                        st.write(item["Snippet"])
+                    with c2:
+                        if st.button("Save & Score", key=f"save_auto_{idx}"):
+                            if not state.get("resume"):
+                                st.warning("Analyze your resume first.")
+                            else:
+                                with st.spinner("Scoring fit..."):
+                                    res = ask_json(
+                                        "Extract job title and company from this listing, and score how well the resume fits from 0 to 100. "
+                                        "Return JSON with keys: title, company, score, reason.\n"
+                                        f"RESUME:\n{state.resume}\nLISTING:\n{item['Title / Listing']}\n{item['Snippet']}"
+                                    )
+                                    t_val = res.get("title", item["Title / Listing"][:60])
+                                    c_val = res.get("company", "Unknown")
+                                    d_val = f"{item['Title / Listing']}\n\n{item['Snippet']}"
+                                    s_val = res.get("score", 0)
+                                    r_val = str(res.get("reason", ""))
