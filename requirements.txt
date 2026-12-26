@@ -4,3 +4,4 @@ pandas
 pypdf
 python-docx
 openai
+ddgs
