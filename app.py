@@ -1,4 +1,4 @@
-%%writefile app.py
+
 """Job search assistant (single-user prototype). Run: streamlit run app.py"""
 
 import io
