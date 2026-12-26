@@ -1,5 +1,5 @@
 """Job search assistant (single-user prototype). Run: streamlit run app.py"""
-"""%pip install streamlit anthropic pandas pypdf python-docx"""
+%pip install streamlit anthropic pandas pypdf python-docx
 
 import io
 import json
