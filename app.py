@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sqlite3
+import urllib.parse
 
 from ddgs import DDGS
 from openai import OpenAI
@@ -13,13 +14,21 @@ import streamlit as st
 from docx import Document
 from pypdf import PdfReader
 
+try:
+    from playwright.sync_api import sync_playwright
+    HAS_PLAYWRIGHT = True
+except ImportError:
+    HAS_PLAYWRIGHT = False
+
 os.environ["GROQ_API_KEY"] = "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"
 MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 client = OpenAI(
-    base_url="https://api.groq.com/openai/v1",
+    base_url="https://groq.com",
     api_key=os.environ.get("GROQ_API_KEY"),
 )
+
+SESSION_DIR = os.path.abspath("./browser_session")
 
 db = sqlite3.connect("jobs.db", check_same_thread=False)
 db.execute("""CREATE TABLE IF NOT EXISTS jobs(
@@ -51,14 +60,101 @@ def ask_json(prompt):
         st.stop()
 
 
-def search_live_jobs(queries, location="Pune OR Bangalore OR Remote", max_per_query=4):
-    """Search public job boards via DuckDuckGo."""
+def load_job_sites(filename="Job sites.txt"):
+    """Load job board domains from 'Job sites.txt'."""
+    candidates = [filename, "job sites.txt", "jobs.txt", "Job_sites.txt"]
+    filepath = next((f for f in candidates if os.path.exists(f)), None)
+    sites = []
+    if filepath:
+        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                clean = line.strip()
+                if not clean or clean.startswith("#"):
+                    continue
+                clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
+                sites.append(clean)
+    if not sites:
+        sites = ["https://linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
+    return sites, filepath
+
+
+def open_sites_for_login(selected_sites):
+    """Launch a persistent Chromium browser with tabs for each selected site so the user can log in once."""
+    if not HAS_PLAYWRIGHT:
+        st.error("Playwright is not installed. Run: `pip install playwright && playwright install chromium`")
+        return
+    with sync_playwright() as p:
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=SESSION_DIR,
+            headless=False,
+        )
+        for idx, site in enumerate(selected_sites):
+            url = site if site.startswith("http") else f"https://{site}"
+            page = context.pages[0] if idx == 0 and context.pages else context.new_page()
+            try:
+                page.goto(url, timeout=20000)
+            except Exception:
+                pass
+        # Keep browser open until user finishes logging in and closes the window
+        while len(context.pages) > 0:
+            try:
+                context.pages[0].wait_for_timeout(1000)
+            except Exception:
+                break
+        context.close()
+
+
+def search_authenticated_and_public(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
+    """Search selected job sites using saved Playwright session where supported, plus public index fallback."""
     results = []
     seen = set()
-    sites = "(site:https://linkedin.com OR site:naukri.com OR site:indeed.com OR site:boards.greenhouse.io OR site:jobs.lever.co)"
+
+    # 1. Authenticated browser search using saved persistent session (for LinkedIn / Naukri / etc.)
+    if HAS_PLAYWRIGHT and os.path.exists(SESSION_DIR):
+        with sync_playwright() as p:
+            context = p.chromium.launch_persistent_context(
+                user_data_dir=SESSION_DIR,
+                headless=True,
+            )
+            page = context.new_page()
+            for site in sites:
+                for q in queries[:2]:
+                    encoded_q = urllib.parse.quote(q)
+                    encoded_loc = urllib.parse.quote(location.split("OR")[0].strip())
+                    search_url = ""
+                    if "linkedin.com" in site:
+                        search_url = f"https://linkedin.com{encoded_q}&location={encoded_loc}"
+                    elif "naukri.com" in site:
+                        slug = q.lower().replace(" ", "-")
+                        search_url = f"https://naukri.com{slug}-jobs"
+
+                    if search_url:
+                        try:
+                            page.goto(search_url, timeout=20000)
+                            page.wait_for_timeout(3000)
+                            links = page.locator("a[href*='/jobs/view/'], a.title").all()
+                            for a in links[:max_per_query]:
+                                href = a.get_attribute("href") or ""
+                                text = (a.inner_text() or "").strip()
+                                if href.startswith("/"):
+                                    href = f"https://{site.split('/')[0]}{href}"
+                                if href and text and href not in seen:
+                                    seen.add(href)
+                                    results.append({
+                                        "Query": f"{q} ({site})",
+                                        "Title": text,
+                                        "Snippet": f"Authenticated listing found on {site}",
+                                        "Link": href,
+                                    })
+                        except Exception:
+                            continue
+            context.close()
+
+    # 2. Public index search across all selected sites from Job sites.txt
+    site_filter = "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
     with DDGS() as ddgs:
         for q in queries:
-            full_q = f'{q} "{location}" {sites}'
+            full_q = f'{q} "{location}" {site_filter}'
             try:
                 for r in ddgs.text(full_q, max_results=max_per_query):
                     url = r.get("href", "")
@@ -141,86 +237,13 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: JOBS (AUTOMATED SEARCH + EXACT MANUAL FORM + SCORED TABLE)
+# TAB 1: JOBS (SITE SELECTION + LOGIN/SKIP FLOW + SEARCH + MANUAL ENTRY)
 with tabs[1]:
-    with st.expander("Auto-Search Recommended Jobs (By Relevant Role or Cross-Industry Skills)", expanded=False):
+    with st.expander("Auto-Search Recommended Jobs (Select Sites & Connect Login)", expanded=True):
         pdata = state.get("profile_data", {})
-        if not pdata:
-            st.info("Analyze your resume in the Resume tab first to auto-populate roles and skills.")
+        loaded_sites, found_file = load_job_sites("Job sites.txt")
 
-        search_type = st.radio(
-            "Search Strategy",
-            ["Relevant Roles (Same Industry)", "Skill-Specific Roles (Different Industries)"],
-            horizontal=True,
-        )
-
-        col1, col2 = st.columns([2, 1])
-        with col1:
-            if search_type.startswith("Relevant Roles"):
-                d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
-                sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
-                custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
-                queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
-            else:
-                c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
-                c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
-                c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
-                p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
-                p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
-                p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
-                skill_q = " ".join(p_skills[:2])
-                ind_q = "" if p_ind == "Any Industry" else p_ind
-                queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
-
-        with col2:
-            loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
-
-        if st.button("Find Recommended Jobs"):
-            if not queries:
-                st.warning("Select or enter at least one role.")
-            else:
-                with st.spinner("Searching job boards..."):
-                    state.search_results = search_live_jobs(queries, location=loc)
-
-        if state.get("search_results"):
-            st.success(f"Found {len(state.search_results)} listings")
-            for idx, item in enumerate(state.search_results):
-                with st.container(border=True):
-                    ca, cb = st.columns([4, 1])
-                    with ca:
-                        st.markdown(f"**[{item['Title']}]({item['Link']})**")
-                        st.caption(f"Query: `{item['Query']}`")
-                        st.write(item["Snippet"])
-                    with cb:
-                        if st.button("Save & Score", key=f"auto_{idx}"):
-                            if not state.get("resume"):
-                                st.warning("Analyze your resume first.")
-                            else:
-                                with st.spinner("Scoring..."):
-                                    res = ask_json(
-                                        "Extract job title and company, and score resume fit 0-100. "
-                                        "Return JSON with keys: title, company, score, reason.\n"
-                                        f"RESUME:\n{state.resume}\nLISTING:\n{item['Title']}\n{item['Snippet']}"
-                                    )
-                                    t_v = res.get("title", item["Title"][:60])
-                                    c_v = res.get("company", "Unknown")
-                                    d_v = f"{item['Title']}\n\n{item['Snippet']}"
-                                    with db:
-                                        db.execute(
-                                            "INSERT OR REPLACE INTO jobs(title, company, link, description, score, reason) VALUES(?,?,?,?,?,?)",
-                                            (t_v, c_v, item["Link"], d_v, res.get("score", 0), str(res.get("reason", ""))),
-                                        )
-                                st.rerun()
-
-    # EXACT ORIGINAL MANUAL FORM
-    with st.form("add_job", clear_on_submit=False):
-        title = st.text_input("Job title")
-        company = st.text_input("Company")
-        link = st.text_input("Job link")
-        description = st.text_area("Paste the job description")
-        add = st.form_submit_button("Save and score")
-    if add:
-        if not (state.get("resume") and title and company and description):
-            st.warning("Analyze a resume and fill in title, company and description.")
-        else:
-            result = ask_json()
+        # STEP 1: SELECT JOB SITES FROM FILE
+        st.markdown("**Step 1: Select Job Sites to Search**")
+        if found_file:
+            st.caption(f"Loaded from `{found_file}`")
