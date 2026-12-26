@@ -1,10 +1,10 @@
+
 """Job search assistant (single-user prototype). Run: streamlit run app.py"""
 
 import io
 import json
 import os
 import sqlite3
-import urllib.parse
 
 from ddgs import DDGS
 from openai import OpenAI
@@ -51,47 +51,14 @@ def ask_json(prompt):
         st.stop()
 
 
-def load_job_sites(filename="Job sites.txt"):
-    """Load job board domains from 'Job sites.txt'."""
-    candidates = [filename, "job sites.txt", "jobs.txt", "Job_sites.txt"]
-    filepath = next((f for f in candidates if os.path.exists(f)), None)
-    sites = []
-    if filepath:
-        with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                clean = line.strip()
-                if not clean or clean.startswith("#"):
-                    continue
-                clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
-                sites.append(clean)
-    if not sites:
-        sites = ["https://linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
-    return sites, filepath
-
-
-def build_direct_search_url(site, query, location):
-    """Build a direct search URL for a site so clicking it uses the user's logged-in browser tab."""
-    q_enc = urllib.parse.quote(query)
-    loc_enc = urllib.parse.quote(location.split("OR")[0].strip())
-    if "linkedin.com" in site:
-        return f"https://linkedin.com{q_enc}&location={loc_enc}"
-    if "naukri.com" in site:
-        slug = query.lower().replace(" ", "-")
-        return f"https://naukri.com{slug}-jobs"
-    if "indeed.com" in site:
-        return f"https://indeed.com{q_enc}&l={loc_enc}"
-    base = site if site.startswith("http") else f"https://{site}"
-    return base
-
-
-def search_public_jobs(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
-    """Search across selected sites from Job sites.txt."""
+def search_live_jobs(queries, location="Pune OR Bangalore OR Remote", max_per_query=4):
+    """Search public job boards via DuckDuckGo."""
     results = []
     seen = set()
-    site_filter = "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
+    sites = "(site:https://linkedin.com OR site:naukri.com OR site:indeed.com OR site:boards.greenhouse.io OR site:jobs.lever.co)"
     with DDGS() as ddgs:
         for q in queries:
-            full_q = f'{q} "{location}" {site_filter}'
+            full_q = f'{q} "{location}" {sites}'
             try:
                 for r in ddgs.text(full_q, max_results=max_per_query):
                     url = r.get("href", "")
@@ -148,7 +115,7 @@ def pick_job(key):
 st.set_page_config(page_title="Job Search Assistant", layout="wide")
 st.title("Job Search Assistant")
 state = st.session_state
-tabs = st.tabs(["Resume", "Search Sites", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
+tabs = st.tabs(["Resume", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
 
 # TAB 0: RESUME ANALYZER
 with tabs[0]:
@@ -174,72 +141,86 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: SEARCH SITES (SELECT SITES + LOGIN/SKIP IN NEXT TAB + SEARCH)
+# TAB 1: JOBS (AUTOMATED SEARCH + EXACT MANUAL FORM + SCORED TABLE)
 with tabs[1]:
-    pdata = state.get("profile_data", {})
-    loaded_sites, found_file = load_job_sites("Job sites.txt")
+    with st.expander("Auto-Search Recommended Jobs (By Relevant Role or Cross-Industry Skills)", expanded=False):
+        pdata = state.get("profile_data", {})
+        if not pdata:
+            st.info("Analyze your resume in the Resume tab first to auto-populate roles and skills.")
 
-    st.subheader("Step 1: Select Job Sites to Search")
-    if found_file:
-        st.caption(f"Loaded from `{found_file}`")
-    else:
-        st.warning("`Job sites.txt` not found; showing default job boards.")
+        search_type = st.radio(
+            "Search Strategy",
+            ["Relevant Roles (Same Industry)", "Skill-Specific Roles (Different Industries)"],
+            horizontal=True,
+        )
 
-    selected_sites = st.multiselect(
-        "Choose websites",
-        options=loaded_sites,
-        default=loaded_sites,
-    )
+        col1, col2 = st.columns([2, 1])
+        with col1:
+            if search_type.startswith("Relevant Roles"):
+                d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
+                sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
+                custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
+                queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
+            else:
+                c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
+                c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
+                c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
+                p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
+                p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
+                p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
+                skill_q = " ".join(p_skills[:2])
+                ind_q = "" if p_ind == "Any Industry" else p_ind
+                queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
 
-    st.subheader("Step 2: Log In to Selected Sites in Next Browser Tab (or Skip)")
-    st.caption("Open the sites below in a new tab to sign in if required, or skip directly to Step 3 if you are already logged in.")
-    if selected_sites:
-        btn_cols = st.columns(min(len(selected_sites), 4))
-        for i, site in enumerate(selected_sites):
-            site_url = site if site.startswith("http") else f"https://{site}"
-            with btn_cols[i % 4]:
-                st.link_button(f"Open {site.split('/')[0]}", site_url, use_container_width=True)
+        with col2:
+            loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
 
-    if st.button("Skip Login / Already Logged In -> Continue"):
-        state.login_skipped = True
-        st.toast("Connected! Ready to search selected sites.")
+        if st.button("Find Recommended Jobs"):
+            if not queries:
+                st.warning("Select or enter at least one role.")
+            else:
+                with st.spinner("Searching job boards..."):
+                    state.search_results = search_live_jobs(queries, location=loc)
 
-    st.divider()
+        if state.get("search_results"):
+            st.success(f"Found {len(state.search_results)} listings")
+            for idx, item in enumerate(state.search_results):
+                with st.container(border=True):
+                    ca, cb = st.columns([4, 1])
+                    with ca:
+                        st.markdown(f"**[{item['Title']}]({item['Link']})**")
+                        st.caption(f"Query: `{item['Query']}`")
+                        st.write(item["Snippet"])
+                    with cb:
+                        if st.button("Save & Score", key=f"auto_{idx}"):
+                            if not state.get("resume"):
+                                st.warning("Analyze your resume first.")
+                            else:
+                                with st.spinner("Scoring..."):
+                                    res = ask_json(
+                                        "Extract job title and company, and score resume fit 0-100. "
+                                        "Return JSON with keys: title, company, score, reason.\n"
+                                        f"RESUME:\n{state.resume}\nLISTING:\n{item['Title']}\n{item['Snippet']}"
+                                    )
+                                    t_v = res.get("title", item["Title"][:60])
+                                    c_v = res.get("company", "Unknown")
+                                    d_v = f"{item['Title']}\n\n{item['Snippet']}"
+                                    with db:
+                                        db.execute(
+                                            "INSERT OR REPLACE INTO jobs(title, company, link, description, score, reason) VALUES(?,?,?,?,?,?)",
+                                            (t_v, c_v, item["Link"], d_v, res.get("score", 0), str(res.get("reason", ""))),
+                                        )
+                                st.rerun()
 
-    st.subheader("Step 3: Search Jobs by Role or Cross-Industry Skills")
-    if not pdata:
-        st.info("Analyze your resume in the Resume tab first to auto-populate recommended roles and skills.")
-
-    search_type = st.radio(
-        "Search Strategy",
-        ["Relevant Roles (Same Industry)", "Skill-Specific Roles (Different Industries)"],
-        horizontal=True,
-    )
-
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        if search_type.startswith("Relevant Roles"):
-            d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
-            sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
-            custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
-            queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
+    # EXACT ORIGINAL MANUAL FORM
+    with st.form("add_job", clear_on_submit=False):
+        title = st.text_input("Job title")
+        company = st.text_input("Company")
+        link = st.text_input("Job link")
+        description = st.text_area("Paste the job description")
+        add = st.form_submit_button("Save and score")
+    if add:
+        if not (state.get("resume") and title and company and description):
+            st.warning("Analyze a resume and fill in title, company and description.")
         else:
-            c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
-            c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
-            c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
-            p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
-            p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
-            p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
-            skill_q = " ".join(p_skills[:2])
-            ind_q = "" if p_ind == "Any Industry" else p_ind
-            queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
-
-    with col2:
-        loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
-
-    if queries and selected_sites:
-        with st.expander("Direct Logged-In Search Links (Opens in Next Browser Tab)"):
-            for s in selected_sites:
-                direct_url = build_direct_search_url(s, queries[0], loc)
-                st.markdown(f"- Search **{queries[0]}** directly on **[{s}]({direct_url})**")
-
+            result = ask_json()
