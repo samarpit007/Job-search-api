@@ -24,7 +24,7 @@ os.environ["GROQ_API_KEY"] = "gsk_INah6jX7p1iF3IH9zc9GWGdyb3FYJkf6eBgGc2YDmx5XhZ
 MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 client = OpenAI(
-    base_url="https://groq.com",
+    base_url="https://api.groq.com/openai/v1",
     api_key=os.environ.get("GROQ_API_KEY"),
 )
 
