@@ -19,7 +19,7 @@ os.environ["GROQ_API_KEY"] = "gsk_INah6jX7p1iF3IH9zc9GWGdyb3FYJkf6eBgGc2YDmx5XhZ
 MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 client = OpenAI(
-    base_url="https://api.groq.com/openai/v1",
+    base_url="https://groq.com",
     api_key=os.environ.get("GROQ_API_KEY"),
 )
 
@@ -225,8 +225,8 @@ with tabs[1]:
                                     "Return JSON with keys: title, company, score, reason.\n"
                                     f"RESUME:\n{state.resume}\nLISTING:\n{item['Title / Listing']}\n{item['Snippet']}"
                                 )
-                                with db:
-                                    db.execute(
-                                        "INSERT OR REPLACE INTO jobs(title, company, link, description, score, reason) VALUES(?,?,?,?,?,?)",
-                                        (
-                                            res.get("title", item["Title / Listing"][:60]),
+                                title_val = res.get("title", item["Title / Listing"][:60])
+                                comp_val = res.get("company", "Unknown")
+                                desc_val = f"{item['Title / Listing']}\n\n{item['Snippet']}"
+                                score_val = res.get("score", 0)
+                                reason_val = str(res.get("reason", ""))
