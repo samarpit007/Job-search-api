@@ -1,18 +1,26 @@
+%%writefile app.py
 """Job search assistant (single-user prototype). Run: streamlit run app.py"""
-
 
 import io
 import json
 import os
 import sqlite3
 
-import anthropic
+from openai import OpenAI
 import pandas as pd
 import streamlit as st
 from docx import Document
 from pypdf import PdfReader
 
-MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-6")
+# Replace with your free Groq API key (or set GROQ_API_KEY in your environment)
+os.environ["GROQ_API_KEY"] = "gsk_your_free_groq_api_key_here"
+
+MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+
+client = OpenAI(
+    base_url="https://groq.com",
+    api_key=os.environ.get("GROQ_API_KEY"),
+)
 
 db = sqlite3.connect("jobs.db", check_same_thread=False)
 db.execute("""CREATE TABLE IF NOT EXISTS jobs(
@@ -22,15 +30,17 @@ db.execute("""CREATE TABLE IF NOT EXISTS jobs(
 
 
 def ask(prompt):
-    """Send one prompt to the model and return its text."""
+    """Send one prompt to the open-source model on Groq and return its text."""
     try:
-        reply = anthropic.Anthropic().messages.create(
-            model=MODEL, max_tokens=4000,
-            messages=[{"role": "user", "content": prompt}])
+        reply = client.chat.completions.create(
+            model=MODEL,
+            max_tokens=4000,
+            messages=[{"role": "user", "content": prompt}],
+        )
     except Exception as e:
         st.error(f"AI request failed: {e}")
         st.stop()
-    return "".join(b.text for b in reply.content if b.type == "text")
+    return reply.choices[0].message.content or ""
 
 
 def ask_json(prompt):
