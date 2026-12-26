@@ -252,4 +252,4 @@ with tabs[1]:
     )
 
     st.subheader("Step 2: Login to Selected Sites (or Skip)")
-        if os.path.exists(SESSION_DIR):
+if os.path.exists(SESSION_DIR):
