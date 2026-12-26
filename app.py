@@ -74,7 +74,7 @@ def load_job_sites(filename="Job sites.txt"):
                 clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
                 sites.append(clean)
     if not sites:
-        sites = ["https://linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
+        sites = ["linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
     return sites, filepath
 
 
@@ -95,7 +95,6 @@ def open_sites_for_login(selected_sites):
                 page.goto(url, timeout=20000)
             except Exception:
                 pass
-        # Keep browser open until user finishes logging in and closes the window
         while len(context.pages) > 0:
             try:
                 context.pages[0].wait_for_timeout(1000)
@@ -109,7 +108,6 @@ def search_authenticated_and_public(queries, sites, location="Pune OR Bangalore 
     results = []
     seen = set()
 
-    # 1. Authenticated browser search using saved persistent session (for LinkedIn / Naukri / etc.)
     if HAS_PLAYWRIGHT and os.path.exists(SESSION_DIR):
         with sync_playwright() as p:
             context = p.chromium.launch_persistent_context(
@@ -150,7 +148,6 @@ def search_authenticated_and_public(queries, sites, location="Pune OR Bangalore 
                             continue
             context.close()
 
-    # 2. Public index search across all selected sites from Job sites.txt
     site_filter = "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
     with DDGS() as ddgs:
         for q in queries:
@@ -211,7 +208,7 @@ def pick_job(key):
 st.set_page_config(page_title="Job Search Assistant", layout="wide")
 st.title("Job Search Assistant")
 state = st.session_state
-tabs = st.tabs(["Resume", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
+tabs = st.tabs(["Resume", "Search Sites", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
 
 # TAB 0: RESUME ANALYZER
 with tabs[0]:
@@ -237,13 +234,22 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: JOBS (SITE SELECTION + LOGIN/SKIP FLOW + SEARCH + MANUAL ENTRY)
+# TAB 1: SEARCH SITES (SELECT SITES + LOGIN/SKIP + AUTOMATED SEARCH)
 with tabs[1]:
-    with st.expander("Auto-Search Recommended Jobs (Select Sites & Connect Login)", expanded=True):
-        pdata = state.get("profile_data", {})
-        loaded_sites, found_file = load_job_sites("Job sites.txt")
+    pdata = state.get("profile_data", {})
+    loaded_sites, found_file = load_job_sites("Job sites.txt")
 
-        # STEP 1: SELECT JOB SITES FROM FILE
-        st.markdown("**Step 1: Select Job Sites to Search**")
-        if found_file:
-            st.caption(f"Loaded from `{found_file}`")
+    st.subheader("Step 1: Select Job Sites to Search")
+    if found_file:
+        st.caption(f"Loaded from `{found_file}`")
+    else:
+        st.warning("`Job sites.txt` not found; showing default job boards.")
+
+    selected_sites = st.multiselect(
+        "Choose websites",
+        options=loaded_sites,
+        default=loaded_sites,
+    )
+
+    st.subheader("Step 2: Login to Selected Sites (or Skip)")
+    if os.path.exists(SESSION_DIR):
