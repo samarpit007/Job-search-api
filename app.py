@@ -178,7 +178,7 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: SEARCH SITES (CHECKBOX GRID + LOGIN/SKIP IN NEXT TAB + SEARCH)
+# TAB 1: SEARCH SITES (CHECKBOXES + LOGIN/SKIP + FLAT SEARCH INPUTS)
 with tabs[1]:
     pdata = state.get("profile_data", {})
     loaded_sites, found_file = load_job_sites("Job sites.txt")
@@ -198,7 +198,7 @@ with tabs[1]:
                 selected_sites.append(site)
 
     st.subheader("Step 2: Log In to Selected Sites in Next Browser Tab (or Skip)")
-    st.caption("Open the sites below in a new tab to sign in if required, or skip directly to Step 3 if you are already logged in.")
+    st.caption("Open the sites below in a new tab to sign in if required, or skip directly to Step 3 if already logged in.")
     if selected_sites:
         btn_cols = st.columns(min(len(selected_sites), 4))
         for i, site in enumerate(selected_sites):
@@ -222,22 +222,22 @@ with tabs[1]:
         horizontal=True,
     )
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
-        if search_type.startswith("Relevant Roles"):
-            d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
-            sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
-            custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
-            queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
-        else:
-            c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
-            c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
-            c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
-            p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
-            p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
-            p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
-            skill_q = " ".join(p_skills[:2])
-            ind_q = "" if p_ind == "Any Industry" else p_ind
-            queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
+    if search_type.startswith("Relevant Roles"):
+        d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
+        sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
+        custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
+        queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
+    else:
+        c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
+        c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
+        c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
+        p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
+        p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
+        p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
+        skill_q = " ".join(p_skills[:2])
+        ind_q = "" if p_ind == "Any Industry" else p_ind
+        queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
 
-    with col2:
+    loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
+
+    if queries and selected_sites:
