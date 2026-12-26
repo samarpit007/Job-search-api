@@ -29,7 +29,6 @@ db.execute("""CREATE TABLE IF NOT EXISTS jobs(
 
 
 def ask(prompt):
-    """Send one prompt to the model on Groq and return its text."""
     try:
         reply = client.chat.completions.create(
             model=MODEL,
@@ -52,7 +51,6 @@ def ask_json(prompt):
 
 
 def load_job_sites(filename="Job sites.txt"):
-    """Load job board domains from 'Job sites.txt'."""
     candidates = [filename, "job sites.txt", "jobs.txt", "Job_sites.txt"]
     filepath = next((f for f in candidates if os.path.exists(f)), None)
     sites = []
@@ -60,38 +58,31 @@ def load_job_sites(filename="Job sites.txt"):
         with open(filepath, "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
                 clean = line.strip()
-                if not clean or clean.startswith("#"):
-                    continue
-                clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
-                sites.append(clean)
+                if clean and not clean.startswith("#"):
+                    sites.append(clean.replace("https://", "").replace("http://", "").rstrip("/"))
     if not sites:
         sites = ["linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
     return sites, filepath
 
 
 def build_direct_search_url(site, query, location):
-    """Build a direct search URL for a site so clicking it uses the user's logged-in browser tab."""
     q_enc = urllib.parse.quote(query)
     loc_enc = urllib.parse.quote(location.split("OR")[0].strip())
     if "linkedin.com" in site:
         return f"https://linkedin.com{q_enc}&location={loc_enc}"
     if "naukri.com" in site:
-        slug = query.lower().replace(" ", "-")
-        return f"https://naukri.com{slug}-jobs"
+        return f"https://naukri.com{query.lower().replace(' ', '-')}-jobs"
     if "indeed.com" in site:
         return f"https://indeed.com{q_enc}&l={loc_enc}"
     if "iimjobs.com" in site:
-        slug = query.lower().replace(" ", "-")
-        return f"https://iimjobs.com{slug}-jobs.html"
+        return f"https://iimjobs.com{query.lower().replace(' ', '-')}-jobs.html"
     if "wellfound.com" in site:
         return "https://wellfound.com"
     return site if site.startswith("http") else f"https://{site}"
 
 
 def search_public_jobs(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
-    """Search across selected sites from Job sites.txt."""
-    results = []
-    seen = set()
+    results, seen = [], set()
     site_filter = "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
     with DDGS() as ddgs:
         for q in queries:
@@ -140,22 +131,14 @@ def read_connections(file):
 
 
 def pick_job(key):
-    rows = db.execute(
-        "SELECT id, title, company, description FROM jobs ORDER BY score DESC"
-    ).fetchall()
+    rows = db.execute("SELECT id, title, company, description FROM jobs ORDER BY score DESC").fetchall()
     if not rows:
         st.info("Add a job first.")
         return None
     return st.selectbox("Job", rows, format_func=lambda r: f"{r[1]} at {r[2]}", key=key)
 
 
-st.set_page_config(page_title="Job Search Assistant", layout="wide")
-st.title("Job Search Assistant")
-state = st.session_state
-tabs = st.tabs(["Resume", "Search Sites", "Jobs", "Tailor", "Referrals", "Tracker", "Help"])
-
-# TAB 0: RESUME ANALYZER
-with tabs[0]:
+def render_resume_tab(state):
     upload = st.file_uploader("Upload resume", type=["pdf", "docx", "txt"])
     if upload and st.button("Analyze"):
         state.resume = read_resume(upload)
@@ -178,8 +161,8 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: SEARCH SITES (CHECKBOXES + LOGIN/SKIP + FLAT SEARCH INPUTS)
-with tabs[1]:
+
+def render_search_sites_tab(state):
     pdata = state.get("profile_data", {})
     loaded_sites, found_file = load_job_sites("Job sites.txt")
 
@@ -211,7 +194,6 @@ with tabs[1]:
         st.toast("Connected! Ready to search selected sites.")
 
     st.divider()
-
     st.subheader("Step 3: Search Jobs by Role or Cross-Industry Skills")
     if not pdata:
         st.info("Analyze your resume in the Resume tab first to auto-populate recommended roles and skills.")
@@ -241,3 +223,17 @@ with tabs[1]:
     loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
 
     if queries and selected_sites:
+        with st.expander("Direct Logged-In Search Links (Opens in Next Browser Tab)"):
+            for s in selected_sites:
+                direct_url = build_direct_search_url(s, queries[0], loc)
+                st.markdown(f"- Search **{queries[0]}** directly on **[{s}]({direct_url})**")
+
+    if st.button("Find Recommended Jobs", type="primary"):
+        if not queries or not selected_sites:
+            st.warning("Select at least one site and one role.")
+        else:
+            with st.spinner("Searching selected sites..."):
+                state.search_results = search_public_jobs(queries, sites=selected_sites, location=loc)
+
+    if state.get("search_results"):
+        st.success(f"Found {len(state.search_results)} listings")
