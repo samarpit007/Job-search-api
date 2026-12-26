@@ -12,24 +12,13 @@ import streamlit as st
 from docx import Document
 from pypdf import PdfReader
 
-curl https://api.groq.com/openai/v1/chat/completions -s \
--H "Content-Type: application/json" \
--H "Authorization: Bearer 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" \
--d '{
-"model": "openai/gpt-oss-120b",
-"messages": [{
-    "role": "user",
-    "content": "Please briefly explain the importance of fast AI inference."
-}]
-}'
-
-# Replace with your free Groq API key (or set GROQ_API_KEY in your environment)
+# Set your Groq API key
 os.environ["GROQ_API_KEY"] = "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"
 
-MODEL = os.getenv("LLM_MODEL", "llama-3.3-70b-versatile")
+MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
 client = OpenAI(
-    base_url="https://groq.com",
+    base_url="https://api.groq.com/openai/v1",
     api_key=os.environ.get("GROQ_API_KEY"),
 )
 
@@ -41,7 +30,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS jobs(
 
 
 def ask(prompt):
-    """Send one prompt to the open-source model on Groq and return its text."""
+    """Send one prompt to the model on Groq and return its text."""
     try:
         reply = client.chat.completions.create(
             model=MODEL,
