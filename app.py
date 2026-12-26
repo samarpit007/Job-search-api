@@ -223,4 +223,4 @@ with tabs[1]:
         if not (state.get("resume") and title and company and description):
             st.warning("Analyze a resume and fill in title, company and description.")
         else:
-            result = ask_json(
+            result = ask_json()
