@@ -84,9 +84,8 @@ def build_direct_search_url(site, query, location):
         slug = query.lower().replace(" ", "-")
         return f"https://iimjobs.com{slug}-jobs.html"
     if "wellfound.com" in site:
-        return f"https://wellfound.com"
-    base = site if site.startswith("http") else f"https://{site}"
-    return base
+        return "https://wellfound.com"
+    return site if site.startswith("http") else f"https://{site}"
 
 
 def search_public_jobs(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
