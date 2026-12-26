@@ -1,4 +1,3 @@
-
 """Job search assistant (single-user prototype). Run: streamlit run app.py"""
 
 import io
@@ -14,12 +13,6 @@ import streamlit as st
 from docx import Document
 from pypdf import PdfReader
 
-try:
-    from playwright.sync_api import sync_playwright
-    HAS_PLAYWRIGHT = True
-except ImportError:
-    HAS_PLAYWRIGHT = False
-
 os.environ["GROQ_API_KEY"] = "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"
 MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-120b")
 
@@ -27,8 +20,6 @@ client = OpenAI(
     base_url="https://api.groq.com/openai/v1",
     api_key=os.environ.get("GROQ_API_KEY"),
 )
-
-SESSION_DIR = os.path.abspath("./browser_session")
 
 db = sqlite3.connect("jobs.db", check_same_thread=False)
 db.execute("""CREATE TABLE IF NOT EXISTS jobs(
@@ -74,80 +65,29 @@ def load_job_sites(filename="Job sites.txt"):
                 clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
                 sites.append(clean)
     if not sites:
-        sites = ["linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
+        sites = ["https://linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
     return sites, filepath
 
 
-def open_sites_for_login(selected_sites):
-    """Launch a persistent Chromium browser with tabs for each selected site so the user can log in once."""
-    if not HAS_PLAYWRIGHT:
-        st.error("Playwright is not installed. Run: `pip install playwright && playwright install chromium`")
-        return
-    with sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(
-            user_data_dir=SESSION_DIR,
-            headless=False,
-        )
-        for idx, site in enumerate(selected_sites):
-            url = site if site.startswith("http") else f"https://{site}"
-            page = context.pages[0] if idx == 0 and context.pages else context.new_page()
-            try:
-                page.goto(url, timeout=20000)
-            except Exception:
-                pass
-        while len(context.pages) > 0:
-            try:
-                context.pages[0].wait_for_timeout(1000)
-            except Exception:
-                break
-        context.close()
+def build_direct_search_url(site, query, location):
+    """Build a direct search URL for a site so clicking it uses the user's logged-in browser tab."""
+    q_enc = urllib.parse.quote(query)
+    loc_enc = urllib.parse.quote(location.split("OR")[0].strip())
+    if "linkedin.com" in site:
+        return f"https://linkedin.com{q_enc}&location={loc_enc}"
+    if "naukri.com" in site:
+        slug = query.lower().replace(" ", "-")
+        return f"https://naukri.com{slug}-jobs"
+    if "indeed.com" in site:
+        return f"https://indeed.com{q_enc}&l={loc_enc}"
+    base = site if site.startswith("http") else f"https://{site}"
+    return base
 
 
-def search_authenticated_and_public(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
-    """Search selected job sites using saved Playwright session where supported, plus public index fallback."""
+def search_public_jobs(queries, sites, location="Pune OR Bangalore OR Remote", max_per_query=4):
+    """Search across selected sites from Job sites.txt."""
     results = []
     seen = set()
-
-    if HAS_PLAYWRIGHT and os.path.exists(SESSION_DIR):
-        with sync_playwright() as p:
-            context = p.chromium.launch_persistent_context(
-                user_data_dir=SESSION_DIR,
-                headless=True,
-            )
-            page = context.new_page()
-            for site in sites:
-                for q in queries[:2]:
-                    encoded_q = urllib.parse.quote(q)
-                    encoded_loc = urllib.parse.quote(location.split("OR")[0].strip())
-                    search_url = ""
-                    if "linkedin.com" in site:
-                        search_url = f"https://linkedin.com{encoded_q}&location={encoded_loc}"
-                    elif "naukri.com" in site:
-                        slug = q.lower().replace(" ", "-")
-                        search_url = f"https://naukri.com{slug}-jobs"
-
-                    if search_url:
-                        try:
-                            page.goto(search_url, timeout=20000)
-                            page.wait_for_timeout(3000)
-                            links = page.locator("a[href*='/jobs/view/'], a.title").all()
-                            for a in links[:max_per_query]:
-                                href = a.get_attribute("href") or ""
-                                text = (a.inner_text() or "").strip()
-                                if href.startswith("/"):
-                                    href = f"https://{site.split('/')[0]}{href}"
-                                if href and text and href not in seen:
-                                    seen.add(href)
-                                    results.append({
-                                        "Query": f"{q} ({site})",
-                                        "Title": text,
-                                        "Snippet": f"Authenticated listing found on {site}",
-                                        "Link": href,
-                                    })
-                        except Exception:
-                            continue
-            context.close()
-
     site_filter = "(" + " OR ".join(f"site:{s}" for s in sites) + ")"
     with DDGS() as ddgs:
         for q in queries:
@@ -234,7 +174,7 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: SEARCH SITES (SELECT SITES + LOGIN/SKIP + AUTOMATED SEARCH)
+# TAB 1: SEARCH SITES (SELECT SITES + LOGIN/SKIP IN NEXT TAB + SEARCH)
 with tabs[1]:
     pdata = state.get("profile_data", {})
     loaded_sites, found_file = load_job_sites("Job sites.txt")
@@ -251,5 +191,55 @@ with tabs[1]:
         default=loaded_sites,
     )
 
-    st.subheader("Step 2: Login to Selected Sites (or Skip)")
-if os.path.exists(SESSION_DIR):
+    st.subheader("Step 2: Log In to Selected Sites in Next Browser Tab (or Skip)")
+    st.caption("Open the sites below in a new tab to sign in if required, or skip directly to Step 3 if you are already logged in.")
+    if selected_sites:
+        btn_cols = st.columns(min(len(selected_sites), 4))
+        for i, site in enumerate(selected_sites):
+            site_url = site if site.startswith("http") else f"https://{site}"
+            with btn_cols[i % 4]:
+                st.link_button(f"Open {site.split('/')[0]}", site_url, use_container_width=True)
+
+    if st.button("Skip Login / Already Logged In -> Continue"):
+        state.login_skipped = True
+        st.toast("Connected! Ready to search selected sites.")
+
+    st.divider()
+
+    st.subheader("Step 3: Search Jobs by Role or Cross-Industry Skills")
+    if not pdata:
+        st.info("Analyze your resume in the Resume tab first to auto-populate recommended roles and skills.")
+
+    search_type = st.radio(
+        "Search Strategy",
+        ["Relevant Roles (Same Industry)", "Skill-Specific Roles (Different Industries)"],
+        horizontal=True,
+    )
+
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        if search_type.startswith("Relevant Roles"):
+            d_roles = pdata.get("direct_roles", ["Data Science Project Leader", "Lead Data Scientist"])
+            sel_roles = st.multiselect("Recommended Roles", d_roles, default=d_roles[:3])
+            custom_r = st.text_input("Or add custom role", placeholder="e.g., Associate Director Data Science")
+            queries = sel_roles + ([custom_r.strip()] if custom_r.strip() else [])
+        else:
+            c_roles = pdata.get("cross_industry_roles", ["AI/ML Engineering Lead", "Principal Data Scientist"])
+            c_skills = pdata.get("top_skills", ["Python", "GenAI", "SQL"])
+            c_ind = pdata.get("target_industries", ["FinTech", "Healthcare Tech", "E-commerce"])
+            p_roles = st.multiselect("Cross-Industry Roles", c_roles, default=c_roles[:2])
+            p_skills = st.multiselect("Core Skills", c_skills, default=c_skills[:3])
+            p_ind = st.selectbox("Target Industry", ["Any Industry"] + c_ind + ["BFSI", "Retail", "SaaS"])
+            skill_q = " ".join(p_skills[:2])
+            ind_q = "" if p_ind == "Any Industry" else p_ind
+            queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
+
+    with col2:
+        loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
+
+    if queries and selected_sites:
+        with st.expander("Direct Logged-In Search Links (Opens in Next Browser Tab)"):
+            for s in selected_sites:
+                direct_url = build_direct_search_url(s, queries[0], loc)
+                st.markdown(f"- Search **{queries[0]}** directly on **[{s}]({direct_url})**")
+
