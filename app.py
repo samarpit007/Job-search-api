@@ -65,7 +65,7 @@ def load_job_sites(filename="Job sites.txt"):
                 clean = clean.replace("https://", "").replace("http://", "").rstrip("/")
                 sites.append(clean)
     if not sites:
-        sites = ["https://linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
+        sites = ["linkedin.com", "naukri.com", "indeed.com", "boards.greenhouse.io", "jobs.lever.co"]
     return sites, filepath
 
 
@@ -80,6 +80,11 @@ def build_direct_search_url(site, query, location):
         return f"https://naukri.com{slug}-jobs"
     if "indeed.com" in site:
         return f"https://indeed.com{q_enc}&l={loc_enc}"
+    if "iimjobs.com" in site:
+        slug = query.lower().replace(" ", "-")
+        return f"https://iimjobs.com{slug}-jobs.html"
+    if "wellfound.com" in site:
+        return f"https://wellfound.com"
     base = site if site.startswith("http") else f"https://{site}"
     return base
 
@@ -174,7 +179,7 @@ with tabs[0]:
     if state.get("profile"):
         st.markdown(state.profile)
 
-# TAB 1: SEARCH SITES (SELECT SITES + LOGIN/SKIP IN NEXT TAB + SEARCH)
+# TAB 1: SEARCH SITES (CHECKBOX GRID + LOGIN/SKIP IN NEXT TAB + SEARCH)
 with tabs[1]:
     pdata = state.get("profile_data", {})
     loaded_sites, found_file = load_job_sites("Job sites.txt")
@@ -185,11 +190,13 @@ with tabs[1]:
     else:
         st.warning("`Job sites.txt` not found; showing default job boards.")
 
-    selected_sites = st.multiselect(
-        "Choose websites",
-        options=loaded_sites,
-        default=loaded_sites,
-    )
+    select_all = st.checkbox("Select / Deselect All Websites", value=True)
+    selected_sites = []
+    chk_cols = st.columns(min(len(loaded_sites), 4))
+    for i, site in enumerate(loaded_sites):
+        with chk_cols[i % 4]:
+            if st.checkbox(site, value=select_all, key=f"chk_site_{i}"):
+                selected_sites.append(site)
 
     st.subheader("Step 2: Log In to Selected Sites in Next Browser Tab (or Skip)")
     st.caption("Open the sites below in a new tab to sign in if required, or skip directly to Step 3 if you are already logged in.")
@@ -235,11 +242,3 @@ with tabs[1]:
             queries = [f"{r} {skill_q} {ind_q}".strip() for r in p_roles]
 
     with col2:
-        loc = st.text_input("Location", value="Pune OR Bangalore OR Remote")
-
-    if queries and selected_sites:
-        with st.expander("Direct Logged-In Search Links (Opens in Next Browser Tab)"):
-            for s in selected_sites:
-                direct_url = build_direct_search_url(s, queries[0], loc)
-                st.markdown(f"- Search **{queries[0]}** directly on **[{s}]({direct_url})**")
-
